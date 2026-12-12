@@ -1,0 +1,24 @@
+services:
+  wiki:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8113:8113"
+    environment:
+      WIKI_HOST: "0.0.0.0"
+      WIKI_PORT: "8113"
+      WIKI_STORAGE: "${WIKI_STORAGE:-sqlite}"
+      WIKI_DB: "/data/wiki.db"
+      WIKI_PG_URL: "${WIKI_PG_URL:-}"
+      WIKI_PG_SCHEMA: "${WIKI_PG_SCHEMA:-public}"
+      WIKI_AUTH_MODE: "${WIKI_AUTH_MODE:-gate}"
+      WIKI_GATE_APP: "${WIKI_GATE_APP:-wiki}"
+      GATE_INJECT_KEY: "${GATE_INJECT_KEY:-}"
+      WIKI_TENANT_MAP: "${WIKI_TENANT_MAP:-{}}"
+    volumes:
+      - wiki-data:/data
+
+volumes:
+  wiki-data:
