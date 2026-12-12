@@ -1,0 +1,31 @@
+{
+  "name": "wiki",
+  "version": "2.0.0",
+  "description": "知识检索、快吸、写作、整理、论文阅读、文章分享与想法讨论。",
+  "author": {
+    "name": "Dandi007",
+    "url": "https://github.com/Dandi007"
+  },
+  "repository": "https://github.com/Dandi007/wiki",
+  "license": "MIT",
+  "keywords": [
+    "wiki",
+    "vellum",
+    "knowledge-base"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Wiki 知识库",
+    "shortDescription": "知识检索、快吸、写作、整理、论文阅读、文章分享与想法讨论。",
+    "longDescription": "知识检索、快吸、写作、整理、论文阅读、文章分享与想法讨论。数据由 Dandi007/wiki 多租户服务管理。",
+    "developerName": "Dandi007",
+    "category": "Productivity",
+    "capabilities": [
+      "Skills"
+    ],
+    "defaultPrompt": [
+      "使用 wiki:query 帮我处理这项任务。"
+    ]
+  },
+  "mcpServers": "./.mcp.json"
+}
