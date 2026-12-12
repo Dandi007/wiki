@@ -17,7 +17,7 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@dandi007/vellum": "github:Dandi007/vellum#v0.1.2",
+    "@dandi007/vellum": "github:Dandi007/vellum#v0.1.4",
     "@hono/node-server": "^1.14.1",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "@vscode/markdown-it-katex": "^1.1.2",

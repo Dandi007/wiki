@@ -254,7 +254,8 @@
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { r: r, j: j }; }); })
       .then(function (x) {
         if (!x.r.ok || !x.j.ok) throw new Error(x.j.error || ("HTTP " + x.r.status));
-        doc.querySelectorAll('button[data-favorite="' + id + '"]').forEach(function (el) { setPressed(el, next); });
+        var escId = (window.CSS && typeof window.CSS.escape === "function") ? window.CSS.escape(id) : String(id).replace(/[^A-Za-z0-9_-]/g, "\\$&");
+        doc.querySelectorAll('button[data-favorite="' + escId + '"]').forEach(function (el) { setPressed(el, next); });
         if (b.closest(".pagelist")) window.location.reload();
       })
       .catch(function (err) { if (window.wikiToast) window.wikiToast("收藏失败：" + err.message); })

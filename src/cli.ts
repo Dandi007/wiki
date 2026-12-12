@@ -125,25 +125,61 @@ function normalizeActor(raw: unknown, fallback: string): string {
   return fallback;
 }
 
-async function loadRichMap(richPath: string, filterTenant?: string): Promise<Map<string, LegacyRichDoc>> {
-  const map = new Map<string, LegacyRichDoc>();
-  const rl = createInterface({ input: createReadStream(richPath, "utf8"), crlfDelay: Infinity });
-  for await (const line of rl) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+async function indexRichFile(
+  richPath: string,
+  filterTenant?: string,
+): Promise<{ fd: number; byPageId: Map<string, ByteSlice>; count: number }> {
+  const byPageId = new Map<string, ByteSlice>();
+  let offset = 0;
+  let leftover = Buffer.alloc(0);
+
+  const processLine = (lineBuf: Buffer, lineOffset: number) => {
+    const trimmed = lineBuf.toString("utf8").trim();
+    if (!trimmed) return;
     const doc = JSON.parse(trimmed) as LegacyRichDoc;
-    if (filterTenant && doc.tenant && doc.tenant !== filterTenant) continue;
-    if (doc.deleted_at) continue;
+    if (filterTenant && doc.tenant !== filterTenant) return;
+    if (doc.deleted_at) return;
     const pageId =
       doc.page_id ??
       (typeof doc.meta?.["page_id"] === "string" ? doc.meta["page_id"] : undefined) ??
       doc.id ??
       doc._id;
     if (pageId && typeof doc.body === "string") {
-      map.set(pageId, doc);
+      byPageId.set(pageId, { offset: lineOffset, length: lineBuf.length });
     }
+  };
+
+  for await (const chunk of createReadStream(richPath)) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const combined = leftover.length > 0 ? Buffer.concat([leftover, buf]) : buf;
+    let start = 0;
+    let nlIdx = combined.indexOf(0x0a, start);
+    while (nlIdx !== -1) {
+      processLine(combined.subarray(start, nlIdx), offset);
+      offset += nlIdx - start + 1;
+      start = nlIdx + 1;
+      nlIdx = combined.indexOf(0x0a, start);
+    }
+    leftover = start < combined.length ? Buffer.from(combined.subarray(start)) : Buffer.alloc(0);
   }
-  return map;
+  if (leftover.length > 0) {
+    processLine(leftover, offset);
+  }
+
+  return { fd: openSync(richPath, "r"), byPageId, count: byPageId.size };
+}
+
+function readIndexedRich(
+  richIndex: { fd: number; byPageId: Map<string, ByteSlice> } | undefined,
+  pageId: string,
+): LegacyRichDoc | undefined {
+  if (!richIndex) return undefined;
+  const slice = richIndex.byPageId.get(pageId);
+  if (!slice) return undefined;
+  const buf = Buffer.alloc(slice.length);
+  const bytesRead = readSync(richIndex.fd, buf, 0, slice.length, slice.offset);
+  if (bytesRead <= 0) return undefined;
+  return JSON.parse(buf.subarray(0, bytesRead).toString("utf8").trim()) as LegacyRichDoc;
 }
 
 interface ByteSlice {
@@ -171,7 +207,7 @@ async function indexVersionsFile(
     if (!trimmed) return;
     const rec = JSON.parse(trimmed) as LegacyVersionRecord;
     if (rec.collection && rec.collection !== "wiki_pages") return;
-    if (filterTenant && rec.tenant && rec.tenant !== filterTenant) return;
+    if (filterTenant && rec.tenant !== filterTenant) return;
     if (!rec.doc_id) return;
     const list = byDocId.get(rec.doc_id) ?? [];
     list.push({ offset: lineOffset, length: lineBuf.length });
@@ -216,10 +252,11 @@ function readIndexedVersions(fd: number, slices: ByteSlice[] | undefined): Legac
 async function* readLegacyWikiRows(
   inputPath: string,
   tenant: string,
-  richMap: Map<string, LegacyRichDoc>,
   opts: {
     filterTenant?: string;
     skipDeleted?: boolean;
+    allowEmptyBody?: boolean;
+    richIndex?: { fd: number; byPageId: Map<string, ByteSlice> };
     versionsIndex?: { fd: number; byDocId: Map<string, ByteSlice[]> };
   },
 ): AsyncIterable<ExportRow> {
@@ -228,7 +265,7 @@ async function* readLegacyWikiRows(
     const trimmed = line.trim();
     if (!trimmed) continue;
     const raw = JSON.parse(trimmed) as LegacyWikiDoc;
-    if (opts.filterTenant && raw.tenant && raw.tenant !== opts.filterTenant) continue;
+    if (opts.filterTenant && raw.tenant !== opts.filterTenant) continue;
 
     const id = String(raw.id ?? raw._id ?? "").trim();
     if (!id) continue;
@@ -242,6 +279,9 @@ async function* readLegacyWikiRows(
     const createdBy = normalizeActor(raw.created_by, "migration");
     const updatedBy = normalizeActor(raw.updated_by, createdBy);
     const body = typeof raw.body === "string" ? raw.body : "";
+    if (deletedAt === null && body.trim().length === 0 && !opts.allowEmptyBody) {
+      throw new Error(`Live legacy wiki page '${id}' has empty body (pass --allow-empty-body to permit)`);
+    }
 
     const snapshotsByRev = new Map<number, ExportSnapshotRow>();
 
@@ -313,7 +353,7 @@ async function* readLegacyWikiRows(
       },
     ];
 
-    const rich = richMap.get(id);
+    const rich = readIndexedRich(opts.richIndex, id);
     if (rich) {
       const rRev = Math.max(1, Number(rich.revision) || 1);
       const rCreated = rich.created_at ? parseLegacyIso(rich.created_at, createdAt) : createdAt;
@@ -428,12 +468,13 @@ async function main() {
       const dryRun = args.includes("--dry-run");
       const skipExisting = args.includes("--skip-existing");
       const skipDeleted = args.includes("--skip-deleted");
+      const allowEmptyBody = args.includes("--allow-empty-body");
       if (!input || !tenant) throw new Error("--input and --tenant are required");
-      const richMap = richPath ? await loadRichMap(richPath, filterTenant) : new Map<string, LegacyRichDoc>();
+      const richIndex = richPath ? await indexRichFile(richPath, filterTenant) : undefined;
       const versionsIndex = versionsPath ? await indexVersionsFile(versionsPath, filterTenant) : undefined;
       try {
         const report = await vellum.importRows(
-          readLegacyWikiRows(input, tenant, richMap, { filterTenant, skipDeleted, versionsIndex }),
+          readLegacyWikiRows(input, tenant, { filterTenant, skipDeleted, allowEmptyBody, richIndex, versionsIndex }),
           { dryRun, skipExisting },
         );
         const digests = dryRun ? null : await vellum.computeDigests({ tenant, namespace: WIKI_NAMESPACE });
@@ -441,7 +482,7 @@ async function main() {
           JSON.stringify(
             {
               ...report,
-              rich_matched: richMap.size,
+              rich_matched: richIndex?.count ?? 0,
               versions_indexed: versionsIndex?.count ?? 0,
               verified_entries: digests?.entries ?? 0,
               verified_files: digests?.files ?? 0,
@@ -452,6 +493,7 @@ async function main() {
           ),
         );
       } finally {
+        if (richIndex) closeSync(richIndex.fd);
         if (versionsIndex) closeSync(versionsIndex.fd);
       }
       return;

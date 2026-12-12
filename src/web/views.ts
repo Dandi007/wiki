@@ -279,7 +279,7 @@ export function renderReadView(page: Page, store: Store): string {
   const backs = store.backlinksOf(page.id);
   const backHtml = backs.length
     ? `<section class="backlinks"><h2>提及此页 (${backs.length})</h2><ul>${backs
-        .map((b) => `<li><a href="/w/${b.fromId}">${esc(b.fromTitle)}</a></li>`)
+        .map((b) => `<li><a href="/w/${encodeURIComponent(b.fromId)}">${esc(b.fromTitle)}</a></li>`)
         .join("")}</ul></section>`
     : "";
   const badErr = page.error
@@ -404,7 +404,7 @@ export interface ResumeCard {
 function resumeCard(r: ResumeCard | null): string {
   if (!r) return "";
   const pct = Math.round(Math.min(1, Math.max(0, r.ratio)) * 100);
-  return `<a class="resume" href="/w/${esc(r.id)}?at=${r.ratio.toFixed(3)}">
+  return `<a class="resume" href="/w/${encodeURIComponent(r.id)}?at=${r.ratio.toFixed(3)}">
     <span class="resume-k">继续读</span>
     <span class="resume-t">${esc(r.title)}</span>
     <span class="resume-p" aria-label="上次读到 ${pct}%"><span class="bar"><i style="width:${pct}%"></i></span>${pct}%</span>
@@ -414,7 +414,7 @@ function resumeCard(r: ResumeCard | null): string {
 function homeRow(p: ListData["items"][number]): string {
   return `<li>
         ${favoriteButton(p.id, p.favorite === true)}
-        <a class="t" href="/w/${p.id}">${esc(p.title)}</a>
+        <a class="t" href="/w/${encodeURIComponent(p.id)}">${esc(p.title)}</a>
         <span class="d">${esc(fmtDate(p.updated))}</span>
         ${p.summary ? `<span class="s">${esc(p.summary)}</span>` : ""}
       </li>`;
@@ -483,7 +483,7 @@ export function renderSearchPage(opts: { q: string; quick: QuickResults | null }
     const rows = quick.items
       .map(
         (h) => `<li>
-        <a class="t" href="/w/${h.id}">${esc(h.title)}</a>
+        <a class="t" href="/w/${encodeURIComponent(h.id)}">${esc(h.title)}</a>
         <span class="s">${esc(h.summary)}</span>
         <span class="snip">${esc(h.snippet)}</span>
       </li>`,

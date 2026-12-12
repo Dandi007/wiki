@@ -7,7 +7,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: wiki
-      POSTGRES_PASSWORD: wiki_e2e_password
+      POSTGRES_PASSWORD: "${E2E_PG_PASSWORD:?E2E_PG_PASSWORD must be set}"
       POSTGRES_DB: wiki_e2e
     volumes:
       - pg-data:/var/lib/postgresql/data
@@ -29,11 +29,11 @@ services:
       WIKI_PORT: "8113"
       WIKI_STORAGE: "${WIKI_STORAGE:-postgres}"
       WIKI_DB: "/data/wiki.db"
-      WIKI_PG_URL: "postgres://wiki:wiki_e2e_password@postgres:5432/wiki_e2e"
+      WIKI_PG_URL: "postgres://wiki:${E2E_PG_PASSWORD:?E2E_PG_PASSWORD must be set}@postgres:5432/wiki_e2e"
       WIKI_PG_SCHEMA: "${WIKI_PG_SCHEMA:-public}"
       WIKI_AUTH_MODE: "gate"
       WIKI_GATE_APP: "wiki"
-      GATE_INJECT_KEY: "e2e-test-hmac-secret-key-0123456789"
+      GATE_INJECT_KEY: "${E2E_GATE_KEY:?E2E_GATE_KEY must be set}"
       WIKI_TENANT_MAP: '{"alice":"acme","bob":"beta"}'
     volumes:
       - wiki-data:/data
@@ -55,7 +55,7 @@ services:
       WIKI_BASE_URL: "http://wiki:8113"
       WIKI_MCP_URL: "http://wiki:8113/mcp"
       WIKI_DRIVER: "${WIKI_STORAGE:-postgres}"
-      WIKI_GATE_KEY: "e2e-test-hmac-secret-key-0123456789"
+      WIKI_GATE_KEY: "${E2E_GATE_KEY:?E2E_GATE_KEY must be set}"
       WIKI_TOKEN_A_WRITE: "${WIKI_TOKEN_A_WRITE:-}"
       WIKI_TOKEN_A_READ: "${WIKI_TOKEN_A_READ:-}"
       WIKI_TOKEN_B_WRITE: "${WIKI_TOKEN_B_WRITE:-}"

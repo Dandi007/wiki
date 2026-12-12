@@ -42,6 +42,8 @@ trap cleanup EXIT
 
 export WIKI_SERVER_IMAGE="${SERVER_IMAGE}"
 export WIKI_E2E_IMAGE="${E2E_IMAGE}"
+export E2E_PG_PASSWORD="${E2E_PG_PASSWORD:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')}"
+export E2E_GATE_KEY="${E2E_GATE_KEY:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')}"
 
 BUILD_ARGS=()
 if [[ -n "${NPM_REGISTRY:-}" ]]; then

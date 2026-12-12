@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BASE_URL, gateHeaders, postOp } from "./helpers.js";
 
 const TOK_A_W = process.env["WIKI_TOKEN_A_WRITE"]!;
+const TOK_A_R = process.env["WIKI_TOKEN_A_READ"]!;
 const DRV = process.env["WIKI_DRIVER"] ?? "unknown";
 
 describe(`[${DRV}] 03. Web Reader Rendering Security & Maintenance Favorites`, () => {
@@ -70,6 +71,61 @@ describe(`[${DRV}] 03. Web Reader Rendering Security & Maintenance Favorites`, (
     // Export markdown works cleanly
     const exp = await fetch(`${BASE_URL}/w/${id}/export.md`, { headers: gateHeaders("alice") });
     expect(exp.status).toBe(200);
+
+    // 3. Stored XSS defense: caller-supplied ID with quotes / angle brackets MUST be rejected
+    const badId = await postOp(TOK_A_W, "wiki.create", {
+      id: 'evil" onclick="alert(1)',
+      title: "Bad ID Page",
+      body: "cannot store",
+    });
+    expect(badId.status).toBe(400);
+
+    // 4. CSRF defense on gate-auth mutating Web API routes
+    const csrfOrigin = await fetch(`${BASE_URL}/api/v1/pages/${id}/favorite`, {
+      method: "POST",
+      headers: { ...gateHeaders("alice"), "content-type": "application/json", origin: "https://evil.example" },
+      body: JSON.stringify({ favorite: false }),
+    });
+    expect(csrfOrigin.status).toBe(403);
+
+    const csrfFetchSite = await fetch(`${BASE_URL}/api/v1/state/position`, {
+      method: "POST",
+      headers: { ...gateHeaders("alice"), "content-type": "application/json", "sec-fetch-site": "cross-site" },
+      body: JSON.stringify({ page_id: id, ratio: 0.5 }),
+    });
+    expect(csrfFetchSite.status).toBe(403);
+
+    // 5. Read-only token MUST NOT write wiki-ui reading position
+    const roUiWrite = await fetch(`${BASE_URL}/api/v1/state/position`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOK_A_R}`, "content-type": "application/json" },
+      body: JSON.stringify({ page_id: id, ratio: 0.4 }),
+    });
+    expect(roUiWrite.status).toBe(403);
+
+    // 6. Body edits with maintenance: true MUST still advance updated_at
+    const beforeBodyMaint = await postOp(TOK_A_W, "wiki.get", { id });
+    await new Promise((r) => setTimeout(r, 25));
+    const maintBodyEdit = await postOp(TOK_A_W, "wiki.update", {
+      id,
+      expected_body_revision: 2,
+      edits: [{ old: "必须被严格转义。", new: "必须被彻底转义。" }],
+      maintenance: true,
+    });
+    expect(maintBodyEdit.status).toBe(200);
+    const afterBodyMaint = await postOp(TOK_A_W, "wiki.get", { id });
+    expect(String(afterBodyMaint.json.data?.["updated_at"]) > String(beforeBodyMaint.json.data?.["updated_at"])).toBe(true);
+
+    // 7. Concurrent same request_id retries (even with different titles) create strictly 1 page atomically
+    const reqId = `concurrent-idem-${Date.now()}`;
+    const race = await Promise.all([
+      postOp(TOK_A_W, "wiki.create", { request_id: reqId, title: `并发幂等A-${reqId}`, body: "正文A" }),
+      postOp(TOK_A_W, "wiki.create", { request_id: reqId, title: `并发幂等B-${reqId}`, body: "正文B" }),
+      postOp(TOK_A_W, "wiki.create", { request_id: reqId, title: `并发幂等C-${reqId}`, body: "正文C" }),
+    ]);
+    for (const r of race) expect(r.status).toBe(200);
+    const uniqueIds = new Set(race.map((r) => r.json.data?.["id"]));
+    expect(uniqueIds.size).toBe(1);
     expect(await exp.text()).toContain("必须被严格转义。");
   });
 });

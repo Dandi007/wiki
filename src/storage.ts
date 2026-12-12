@@ -1,5 +1,5 @@
 import { openVellum, type Vellum, type VellumDriverConfig } from "@dandi007/vellum";
-import { WIKI_MAX_BODY_BYTES, WIKI_NAMESPACE, WIKI_UI_NAMESPACE } from "./service.js";
+import { WIKI_MAX_BODY_BYTES, WIKI_NAMESPACE, WIKI_OP_NAMESPACE, WIKI_UI_NAMESPACE } from "./service.js";
 
 function argVal(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
@@ -33,6 +33,11 @@ export async function openWikiVellum(storage: VellumDriverConfig): Promise<Vellu
         uniqueTitle: false,
         defaultFilename: "state.json",
         maxBodyBytes: 64 * 1024,
+      },
+      [WIKI_OP_NAMESPACE]: {
+        uniqueTitle: false,
+        defaultFilename: "receipt.json",
+        maxBodyBytes: 16 * 1024,
       },
     },
   });

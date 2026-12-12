@@ -313,18 +313,76 @@ export function createWikiApp(service: WikiService, authConfig: AuthConfig) {
     }
   });
 
-  // Strictly tenant-scoped NDJSON dump
-  app.get("/v1/dump/wiki_pages", async (c) => {
+  // Strictly tenant-scoped true streaming NDJSON dump (O(1) memory per page)
+  app.get("/v1/dump/wiki_pages", (c) => {
     const actor = c.get("actor");
-    const lines: string[] = [];
-    for await (const row of service.dumpTenantPages(actor)) {
-      lines.push(JSON.stringify(row));
-    }
-    return c.text(lines.length > 0 ? `${lines.join("\n")}\n` : "", 200, {
-      "content-type": "application/x-ndjson; charset=utf-8",
-      "cache-control": "no-store",
+    const encoder = new TextEncoder();
+    const iterator = service.dumpTenantPages(actor)[Symbol.asyncIterator]();
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const next = await iterator.next();
+          if (next.done) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(encoder.encode(`${JSON.stringify(next.value)}\n`));
+        } catch (err) {
+          controller.error(err);
+        }
+      },
+      async cancel() {
+        await iterator.return?.();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "content-type": "application/x-ndjson; charset=utf-8",
+        "cache-control": "no-store",
+      },
     });
   });
+
+  // Same-origin / Fetch-Metadata CSRF guard for cookie/gate/local mutating Web API routes.
+  // Bearer-authenticated programmatic clients are inherently exempt from browser cookie CSRF.
+  function checkSameOriginCsrf(c: {
+    get(key: "authVia"): "bearer" | "gate" | "local";
+    req: { header(name: string): string | undefined };
+  }): string | null {
+    if (c.get("authVia") === "bearer") return null;
+    const contentType = (c.req.header("content-type") ?? "").toLowerCase();
+    if (!contentType.includes("application/json")) {
+      return "CSRF check failed: expected application/json content-type";
+    }
+    const fetchSite = (c.req.header("sec-fetch-site") ?? "").toLowerCase();
+    if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+      return `CSRF check failed: disallowed Sec-Fetch-Site '${fetchSite}'`;
+    }
+    const expectedHost = (c.req.header("x-forwarded-host") ?? c.req.header("host") ?? "").split(",")[0]!.trim().toLowerCase();
+    const origin = c.req.header("origin");
+    const referer = c.req.header("referer");
+    if (origin) {
+      try {
+        const originHost = new URL(origin).host.toLowerCase();
+        if (!expectedHost || originHost !== expectedHost) {
+          return "CSRF check failed: Origin host mismatch";
+        }
+      } catch {
+        return "CSRF check failed: invalid Origin header";
+      }
+    } else if (referer) {
+      try {
+        const refHost = new URL(referer).host.toLowerCase();
+        if (!expectedHost || refHost !== expectedHost) {
+          return "CSRF check failed: Referer host mismatch";
+        }
+      } catch {
+        return "CSRF check failed: invalid Referer header";
+      }
+    }
+    return null;
+  }
 
   // Reading progress & whoami APIs (per-tenant + per-actor)
   app.get("/api/v1/state", async (c) => {
@@ -342,13 +400,15 @@ export function createWikiApp(service: WikiService, authConfig: AuthConfig) {
   });
 
   app.post("/api/v1/state/position", async (c) => {
+    const csrfErr = checkSameOriginCsrf(c);
+    if (csrfErr) return c.json({ ok: false, error: csrfErr }, 403);
     const actor = c.get("actor");
     const body = (await c.req.json().catch(() => ({}))) as { page_id?: string; ratio?: number };
     try {
       await service.setReadingPosition(actor, String(body.page_id ?? ""), Number(body.ratio ?? 0));
       return c.json({ ok: true, data: null });
     } catch (err) {
-      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, httpStatusForError(err));
     }
   });
 
@@ -369,6 +429,8 @@ export function createWikiApp(service: WikiService, authConfig: AuthConfig) {
   });
 
   app.post("/api/v1/pages/:id/favorite", async (c) => {
+    const csrfErr = checkSameOriginCsrf(c);
+    if (csrfErr) return c.json({ ok: false, error: csrfErr }, 403);
     const actor = c.get("actor");
     const id = c.req.param("id");
     const body = (await c.req.json().catch(() => ({}))) as { favorite?: boolean };

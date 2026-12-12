@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 export const BASE_URL = process.env["WIKI_BASE_URL"] ?? "http://wiki:8113";
 export const MCP_URL = process.env["WIKI_MCP_URL"] ?? `${BASE_URL}/mcp`;
-export const GATE_KEY = process.env["WIKI_GATE_KEY"] ?? "e2e-test-hmac-secret-key-0123456789";
+export const GATE_KEY = process.env["WIKI_GATE_KEY"] ?? "";
 
 export function gateHeaders(uid: string, app = "wiki", key = GATE_KEY): Record<string, string> {
   const ts = String(Math.floor(Date.now() / 1000));

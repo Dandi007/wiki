@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   VellumError,
   type ActorContext,
@@ -13,10 +13,24 @@ import { pageFromDoc, TenantPageGraph, type Page } from "./domain/store.js";
 
 export const WIKI_NAMESPACE = "wiki";
 export const WIKI_UI_NAMESPACE = "wiki-ui";
+export const WIKI_OP_NAMESPACE = "wiki-op";
 export const WIKI_MAX_BODY_BYTES = 8 * 1024 * 1024;
 export const MAX_SUMMARY_CHARS = 160;
 const REJECT_HEAD_RE = /^\s*(---\s*\n|template\s*:)/;
-const PAGE_ID_RE = /^[^\s\x00-\x1f\x7f]{1,128}$/;
+const PAGE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function opDocId(requestId: string): string {
+  return `op-${createHash("sha256").update(requestId, "utf8").digest("hex").slice(0, 32)}`;
+}
+
+function assertWikiNamespaceAccess(actor: ActorContext, requireWrite = false): void {
+  if (actor.namespaces !== undefined && !actor.namespaces.includes(WIKI_NAMESPACE)) {
+    throw new VellumError("FORBIDDEN", `Credential is not authorized for namespace '${WIKI_NAMESPACE}'`);
+  }
+  if (requireWrite && actor.scope !== "write") {
+    throw new VellumError("FORBIDDEN", "Write scope is required");
+  }
+}
 
 export interface WikiPageSummary {
   id: string;
@@ -114,18 +128,21 @@ function generateWikiId(): string {
 
 export class WikiService {
   private readonly graphCache = new Map<string, TenantPageGraph>();
+  private readonly graphGen = new Map<string, number>();
 
   constructor(readonly vellum: Vellum) {}
 
   invalidateTenantGraph(tenant: string): void {
+    this.graphGen.set(tenant, (this.graphGen.get(tenant) ?? 0) + 1);
     this.graphCache.delete(tenant);
   }
 
-  /** Lazily build and cache the link/backlink graph strictly for a single tenant. */
+  /** Lazily build and cache the link/backlink graph strictly for a single tenant (generation-guarded against write races). */
   async getTenantGraph(actor: ActorContext): Promise<TenantPageGraph> {
     const cached = this.graphCache.get(actor.tenant);
     if (cached) return cached;
 
+    const gen = this.graphGen.get(actor.tenant) ?? 0;
     const docs = this.vellum.docs(WIKI_NAMESPACE);
     const pages: Page[] = [];
     let cursor: string | undefined;
@@ -143,7 +160,9 @@ export class WikiService {
     }
 
     const graph = new TenantPageGraph(pages);
-    this.graphCache.set(actor.tenant, graph);
+    if ((this.graphGen.get(actor.tenant) ?? 0) === gen) {
+      this.graphCache.set(actor.tenant, graph);
+    }
     return graph;
   }
 
@@ -251,9 +270,25 @@ export class WikiService {
     actor: ActorContext,
     requestId: string,
   ): Promise<{ state: "committed" | "not_found"; receipt?: { collection: "wiki_pages"; op: "create"; doc_id: string; revision: number } }> {
+    assertWikiNamespaceAccess(actor, false);
     if (!requestId || typeof requestId !== "string") {
       throw new VellumError("INVALID_INPUT", "request_id is required", { field: "request_id" });
     }
+    const opActor: ActorContext = { tenant: actor.tenant, actor: actor.actor, scope: "read", namespaces: [WIKI_OP_NAMESPACE] };
+    const opEntry = await this.vellum.entries(WIKI_OP_NAMESPACE).getEntry(opActor, opDocId(requestId));
+    if (opEntry && typeof opEntry.meta["doc_id"] === "string") {
+      return {
+        state: "committed",
+        receipt: {
+          collection: "wiki_pages",
+          op: "create",
+          doc_id: opEntry.meta["doc_id"],
+          revision: Number(opEntry.meta["revision"]) || 1,
+        },
+      };
+    }
+
+    // Legacy fallback for pages migrated with meta.request_id before wiki-op receipts existed
     const found = await this.vellum.docs(WIKI_NAMESPACE).listDocs(actor, {
       includeArchived: true,
       metaFilter: { request_id: requestId },
@@ -270,28 +305,18 @@ export class WikiService {
   }
 
   async createPage(actor: ActorContext, input: WikiCreateInput): Promise<WikiWriteReceipt> {
+    assertWikiNamespaceAccess(actor, true);
     validateWikiBody(input.body);
+    if (input.id !== undefined && !PAGE_ID_RE.test(input.id)) {
+      throw new VellumError(
+        "INVALID_INPUT",
+        "Page id must start with an ASCII letter or digit and contain only ASCII letters, digits, '.', '_' or '-' (max 128 chars)",
+        { field: "id" },
+      );
+    }
     const summary = validateSummary(input.summary);
     const sources = validateStringArray(input.sources, "sources");
     const collections = validateStringArray(input.collections, "collections");
-
-    // Idempotent replay when request_id already committed in this tenant
-    if (input.request_id) {
-      const existingOp = await this.checkOperation(actor, input.request_id);
-      if (existingOp.state === "committed" && existingOp.receipt) {
-        const doc = await this.vellum.docs(WIKI_NAMESPACE).getDoc(actor, existingOp.receipt.doc_id);
-        if (doc) {
-          return {
-            ok: true,
-            id: doc.id,
-            revision: doc.bodyRevision,
-            meta_revision: doc.metaRevision,
-            body_revision: doc.bodyRevision,
-            replayed: true,
-          };
-        }
-      }
-    }
 
     const meta: Record<string, unknown> = {
       type: typeof input.type === "string" && input.type.trim() ? input.type.trim() : "卡片",
@@ -301,22 +326,91 @@ export class WikiService {
       ...(input.request_id ? { request_id: input.request_id } : {}),
     };
 
-    const created = await this.vellum.docs(WIKI_NAMESPACE).createDoc(actor, {
-      id: input.id ?? generateWikiId(),
-      title: input.title,
-      body: input.body,
-      tags: input.tags,
-      meta,
-    });
-    this.invalidateTenantGraph(actor.tenant);
-    return {
-      ok: true,
-      id: created.id,
-      revision: created.bodyRevision,
-      meta_revision: created.metaRevision,
-      body_revision: created.bodyRevision,
-      replayed: false,
+    const opActor: ActorContext = { tenant: actor.tenant, actor: actor.actor, scope: "write", namespaces: [WIKI_OP_NAMESPACE] };
+    const pageId = input.id ?? generateWikiId();
+
+    const runCreate = async (): Promise<WikiWriteReceipt> => {
+      return this.vellum.withTransaction(async (tx) => {
+        if (input.request_id) {
+          const opId = opDocId(input.request_id);
+          const existingOp = await tx.entries(WIKI_OP_NAMESPACE).getEntry(opActor, opId);
+          if (existingOp && typeof existingOp.meta["doc_id"] === "string") {
+            const doc = await tx.docs(WIKI_NAMESPACE).getDoc(actor, existingOp.meta["doc_id"]);
+            if (doc) {
+              return {
+                ok: true,
+                id: doc.id,
+                revision: doc.bodyRevision,
+                meta_revision: doc.metaRevision,
+                body_revision: doc.bodyRevision,
+                replayed: true,
+              };
+            }
+          }
+        }
+
+        const created = await tx.docs(WIKI_NAMESPACE).createDoc(actor, {
+          id: pageId,
+          title: input.title,
+          body: input.body,
+          tags: input.tags,
+          meta,
+        });
+
+        if (input.request_id) {
+          const opId = opDocId(input.request_id);
+          // Primary key (tenant, 'wiki-op', opId) atomically enforces at-most-once create per request_id even under concurrent retries
+          await tx.entries(WIKI_OP_NAMESPACE).createEntry(opActor, {
+            id: opId,
+            title: opId,
+            meta: {
+              collection: "wiki_pages",
+              op: "create",
+              doc_id: created.id,
+              revision: created.bodyRevision,
+              request_id: input.request_id,
+            },
+          });
+        }
+
+        return {
+          ok: true,
+          id: created.id,
+          revision: created.bodyRevision,
+          meta_revision: created.metaRevision,
+          body_revision: created.bodyRevision,
+          replayed: false,
+        };
+      });
     };
+
+    let receipt: WikiWriteReceipt;
+    try {
+      receipt = await runCreate();
+    } catch (err) {
+      if (input.request_id && err instanceof VellumError && (err.code === "REVISION_CONFLICT" || err.code === "TITLE_CONFLICT")) {
+        const committed = await this.checkOperation(actor, input.request_id);
+        if (committed.state === "committed" && committed.receipt) {
+          const doc = await this.vellum.docs(WIKI_NAMESPACE).getDoc(actor, committed.receipt.doc_id);
+          if (doc) {
+            return {
+              ok: true,
+              id: doc.id,
+              revision: doc.bodyRevision,
+              meta_revision: doc.metaRevision,
+              body_revision: doc.bodyRevision,
+              replayed: true,
+            };
+          }
+        }
+      }
+      throw err;
+    }
+
+    if (!receipt.replayed) {
+      this.invalidateTenantGraph(actor.tenant);
+    }
+    return receipt;
   }
 
   async updatePage(actor: ActorContext, id: string, input: WikiUpdateInput): Promise<WikiWriteReceipt> {
@@ -377,7 +471,8 @@ export class WikiService {
           ...(input.tags !== undefined ? { tags: input.tags } : {}),
           ...(input.status !== undefined ? { archived: input.status === "archived" } : {}),
           ...(Object.keys(metaMerge).length > 0 ? { metaMerge } : {}),
-          maintenance: input.maintenance,
+          // Only allow maintenance=true (preserving updated_at) on metadata-only maintenance updates
+          maintenance: !hasBodyChanges && Boolean(input.maintenance),
         });
         metaRev = updatedMeta.metaRevision;
       }
@@ -393,14 +488,14 @@ export class WikiService {
           const r = await docs.writeDocBody(actor, id, {
             expectedRevision: expectedBodyRev,
             body: input.body,
-            maintenance: input.maintenance,
+            maintenance: false,
           });
           bodyRev = r.bodyRevision;
         } else if (input.edits !== undefined) {
           const r = await docs.editDocBody(actor, id, {
             expectedRevision: expectedBodyRev,
             edits: input.edits,
-            maintenance: input.maintenance,
+            maintenance: false,
           });
           bodyRev = r.bodyRevision;
           // Ensure edited body didn't introduce forbidden frontmatter
@@ -483,12 +578,14 @@ export class WikiService {
 
   // Per-(tenant, actor) reading position persisted in Vellum namespace="wiki-ui"
   private uiDocId(actorId: string): string {
-    return `ui-${Buffer.from(actorId, "utf8").toString("hex").slice(0, 64)}`;
+    return `ui-${createHash("sha256").update(actorId, "utf8").digest("hex").slice(0, 32)}`;
   }
 
   async getUiState(actor: ActorContext): Promise<UiState> {
-    const uiActor: ActorContext = { ...actor, namespaces: undefined };
-    const doc = await this.vellum.docs(WIKI_UI_NAMESPACE).getDoc(uiActor, this.uiDocId(actor.actor));
+    if (actor.namespaces !== undefined && !actor.namespaces.includes(WIKI_UI_NAMESPACE)) {
+      return { lastPage: null };
+    }
+    const doc = await this.vellum.docs(WIKI_UI_NAMESPACE).getDoc(actor, this.uiDocId(actor.actor));
     if (!doc) return { lastPage: null };
     try {
       const parsed = JSON.parse(doc.body) as { pageId?: unknown; ratio?: unknown; at?: unknown };
@@ -514,16 +611,21 @@ export class WikiService {
     if (!Number.isFinite(ratio)) {
       throw new VellumError("INVALID_INPUT", "Invalid ratio", { field: "ratio" });
     }
+    if (actor.scope !== "write") {
+      throw new VellumError("FORBIDDEN", "Write scope is required to update reading state");
+    }
+    if (actor.namespaces !== undefined && !actor.namespaces.includes(WIKI_UI_NAMESPACE)) {
+      throw new VellumError("FORBIDDEN", `Credential is not authorized for namespace '${WIKI_UI_NAMESPACE}'`);
+    }
     const clamped = Math.min(1, Math.max(0, ratio));
     const payload = JSON.stringify({ pageId, ratio: clamped, at: new Date().toISOString() });
-    const uiActor: ActorContext = { ...actor, scope: "write", namespaces: undefined };
     const docId = this.uiDocId(actor.actor);
     const docs = this.vellum.docs(WIKI_UI_NAMESPACE);
-    const existing = await docs.getDoc(uiActor, docId);
+    const existing = await docs.getDoc(actor, docId);
     if (!existing) {
-      await docs.createDoc(uiActor, { id: docId, title: actor.actor, body: payload });
+      await docs.createDoc(actor, { id: docId, title: actor.actor, body: payload });
     } else {
-      await docs.writeDocBody(uiActor, docId, { expectedRevision: existing.bodyRevision, body: payload });
+      await docs.writeDocBody(actor, docId, { expectedRevision: existing.bodyRevision, body: payload });
     }
   }
 }
