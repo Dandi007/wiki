@@ -1,0 +1,80 @@
+# Pure-Docker isolated dual-driver E2E topology for Dandi007/wiki.
+# - Internal bridge network only (zero host ports published).
+# - Runs wiki against BOTH SQLite and stock postgres:16-alpine.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: wiki
+      POSTGRES_PASSWORD: wiki_e2e_password
+      POSTGRES_DB: wiki_e2e
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wiki -d wiki_e2e"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+    networks:
+      - e2e-net
+
+  wiki:
+    image: ${WIKI_SERVER_IMAGE:-wiki-server:e2e}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      WIKI_HOST: "0.0.0.0"
+      WIKI_PORT: "8113"
+      WIKI_STORAGE: "${WIKI_STORAGE:-postgres}"
+      WIKI_DB: "/data/wiki.db"
+      WIKI_PG_URL: "postgres://wiki:wiki_e2e_password@postgres:5432/wiki_e2e"
+      WIKI_PG_SCHEMA: "${WIKI_PG_SCHEMA:-public}"
+      WIKI_AUTH_MODE: "gate"
+      WIKI_GATE_APP: "wiki"
+      GATE_INJECT_KEY: "e2e-test-hmac-secret-key-0123456789"
+      WIKI_TENANT_MAP: '{"alice":"acme","bob":"beta"}'
+    volumes:
+      - wiki-data:/data
+      - e2e-state:/state
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8113/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 1s
+      timeout: 2s
+      retries: 25
+    networks:
+      - e2e-net
+
+  e2e-runner:
+    image: ${WIKI_E2E_IMAGE:-wiki-e2e-runner:e2e}
+    depends_on:
+      wiki:
+        condition: service_healthy
+    environment:
+      WIKI_BASE_URL: "http://wiki:8113"
+      WIKI_MCP_URL: "http://wiki:8113/mcp"
+      WIKI_DRIVER: "${WIKI_STORAGE:-postgres}"
+      WIKI_GATE_KEY: "e2e-test-hmac-secret-key-0123456789"
+      WIKI_TOKEN_A_WRITE: "${WIKI_TOKEN_A_WRITE:-}"
+      WIKI_TOKEN_A_READ: "${WIKI_TOKEN_A_READ:-}"
+      WIKI_TOKEN_B_WRITE: "${WIKI_TOKEN_B_WRITE:-}"
+      WIKI_TOKEN_CASE_ONLY: "${WIKI_TOKEN_CASE_ONLY:-}"
+      WIKI_RESTART_PHASE: "${WIKI_RESTART_PHASE:-}"
+      WIKI_STATE_DIR: "/state"
+    volumes:
+      - e2e-state:/state
+    networks:
+      - e2e-net
+    profiles:
+      - runner
+
+volumes:
+  pg-data:
+  wiki-data:
+  e2e-state:
+
+networks:
+  e2e-net:
+    driver: bridge
+    internal: true

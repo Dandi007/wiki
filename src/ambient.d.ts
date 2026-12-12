@@ -1,0 +1,19 @@
+declare module "markdown-it-footnote" {
+  import type MarkdownIt from "markdown-it";
+  const plugin: MarkdownIt.PluginSimple;
+  export default plugin;
+}
+
+declare module "markdown-it-task-lists" {
+  import type MarkdownIt from "markdown-it";
+  const plugin: MarkdownIt.PluginWithOptions<Record<string, unknown>>;
+  export default plugin;
+}
+
+declare module "@vscode/markdown-it-katex" {
+  import type MarkdownIt from "markdown-it";
+  const plugin: MarkdownIt.PluginWithOptions<Record<string, unknown>> & {
+    default?: MarkdownIt.PluginWithOptions<Record<string, unknown>>;
+  };
+  export default plugin;
+}
