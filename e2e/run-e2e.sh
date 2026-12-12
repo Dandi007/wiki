@@ -109,15 +109,15 @@ run_restart_and_migration() {
   local tok_a_w
   tok_a_w="$(issue_token "${proj}" --tenant acme --actor agent:acme-w --scope write --namespaces wiki,wiki-ui)"
 
-  # Seed fixture NDJSON + rich fixture into /state and run migrate-legacy CLI inside wiki container
+  # Seed fixture NDJSON into /state and run migrate-legacy CLI inside wiki container
   WIKI_STORAGE="postgres" WIKI_TOKEN_A_WRITE="${tok_a_w}" WIKI_RESTART_PHASE="seed" \
     dc "${proj}" run --rm e2e-runner npx vitest run tests/04-restart-and-migration.e2e.ts
 
   echo "[wiki-e2e] Running wiki-cli migrate-legacy (--dry-run + real import) inside wiki container..."
   dc "${proj}" exec -T wiki node dist/cli.js migrate-legacy \
-    --input /state/legacy-wiki.ndjson --rich /state/legacy-rich.ndjson --tenant acme --dry-run
+    --input /state/legacy-wiki.ndjson --tenant acme --dry-run
   dc "${proj}" exec -T wiki node dist/cli.js migrate-legacy \
-    --input /state/legacy-wiki.ndjson --rich /state/legacy-rich.ndjson --tenant acme
+    --input /state/legacy-wiki.ndjson --tenant acme
 
   echo "[wiki-e2e] Executing REAL 'docker compose restart postgres wiki'..."
   dc "${proj}" restart postgres

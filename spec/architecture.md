@@ -8,7 +8,7 @@
 
 | Vellum Namespace | 用途 | 关键配置 |
 |---|---|---|
-| `wiki` | 知识库页面（`w-<6hex>`） | `uniqueTitle: true`、`defaultFilename: "content.md"`、`maxBodyBytes: 8 MiB`；如存在历史富页投影，可作为同 Entry 下的 `rich.html` 附属文件无损留存 |
+| `wiki` | 知识库页面（`w-<6hex>`） | `uniqueTitle: true`、`defaultFilename: "content.md"`、`maxBodyBytes: 8 MiB`（纯文本 Markdown，含内联 SVG / Mermaid / KaTeX） |
 | `wiki-ui` | 阅读进度（每 `(tenant, actor)` 一条记录） | `uniqueTitle: false`、`defaultFilename: "state.json"` |
 
 ### 页面 `meta` 约定
@@ -62,7 +62,7 @@
 
 ## 5. 管理 CLI（`dist/cli.js`）
 - `token issue|list|revoke`
-- `migrate-legacy --input <export.ndjson> --tenant <t> [--rich <rich.ndjson>] [--dry-run] [--json]`：无损导入历史导出的 Wiki 页与历史版本快照（可选附带 `rich.html`），并产出 SHA-256 字节校验摘要。
+- `migrate-legacy --input <export.ndjson> --tenant <t> [--versions <versions.ndjson>] [--dry-run] [--json]`：无损导入历史导出的 Markdown Wiki 页与历史版本快照，并产出 SHA-256 字节校验摘要。
 - `rebuild-index`
 
 ---

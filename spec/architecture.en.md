@@ -8,7 +8,7 @@
 
 | Vellum Namespace | Purpose | Configuration |
 |---|---|---|
-| `wiki` | Knowledge pages (`w-<6hex>`) | `uniqueTitle: true`, `defaultFilename: "content.md"`, `maxBodyBytes: 8 MiB`; optional legacy HTML projections preserved as `rich.html` under the same entry |
+| `wiki` | Knowledge pages (`w-<6hex>`) | `uniqueTitle: true`, `defaultFilename: "content.md"`, `maxBodyBytes: 8 MiB` (plain-text Markdown with inline SVG / Mermaid / KaTeX) |
 | `wiki-ui` | Reading progress (per `(tenant, actor)`) | `uniqueTitle: false`, `defaultFilename: "state.json"` |
 
 ### Page `meta` Fields
@@ -60,7 +60,7 @@ Supports two explicit modes (`WIKI_AUTH_MODE=gate|local`):
 
 ## 5. Management CLI (`dist/cli.js`)
 - `token issue|list|revoke`
-- `migrate-legacy --input <export.ndjson> --tenant <t> [--rich <rich.ndjson>] [--dry-run] [--json]`
+- `migrate-legacy --input <export.ndjson> --tenant <t> [--versions <versions.ndjson>] [--dry-run] [--json]`
 - `rebuild-index`
 
 ---

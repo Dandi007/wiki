@@ -82,21 +82,6 @@ interface LegacyWikiDoc {
   }>;
 }
 
-interface LegacyRichDoc {
-  id?: string;
-  _id?: string;
-  page_id?: string;
-  tenant?: string;
-  body: string;
-  revision?: number;
-  meta?: Record<string, unknown>;
-  created_at?: unknown;
-  updated_at?: unknown;
-  created_by?: string;
-  updated_by?: string;
-  deleted_at?: unknown;
-}
-
 interface LegacyVersionRecord {
   doc_id?: string;
   tenant?: string;
@@ -123,63 +108,6 @@ function normalizeActor(raw: unknown, fallback: string): string {
     if (/^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/.test(trimmed)) return trimmed;
   }
   return fallback;
-}
-
-async function indexRichFile(
-  richPath: string,
-  filterTenant?: string,
-): Promise<{ fd: number; byPageId: Map<string, ByteSlice>; count: number }> {
-  const byPageId = new Map<string, ByteSlice>();
-  let offset = 0;
-  let leftover = Buffer.alloc(0);
-
-  const processLine = (lineBuf: Buffer, lineOffset: number) => {
-    const trimmed = lineBuf.toString("utf8").trim();
-    if (!trimmed) return;
-    const doc = JSON.parse(trimmed) as LegacyRichDoc;
-    if (filterTenant && doc.tenant !== filterTenant) return;
-    if (doc.deleted_at) return;
-    const pageId =
-      doc.page_id ??
-      (typeof doc.meta?.["page_id"] === "string" ? doc.meta["page_id"] : undefined) ??
-      doc.id ??
-      doc._id;
-    if (pageId && typeof doc.body === "string") {
-      byPageId.set(pageId, { offset: lineOffset, length: lineBuf.length });
-    }
-  };
-
-  for await (const chunk of createReadStream(richPath)) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    const combined = leftover.length > 0 ? Buffer.concat([leftover, buf]) : buf;
-    let start = 0;
-    let nlIdx = combined.indexOf(0x0a, start);
-    while (nlIdx !== -1) {
-      processLine(combined.subarray(start, nlIdx), offset);
-      offset += nlIdx - start + 1;
-      start = nlIdx + 1;
-      nlIdx = combined.indexOf(0x0a, start);
-    }
-    leftover = start < combined.length ? Buffer.from(combined.subarray(start)) : Buffer.alloc(0);
-  }
-  if (leftover.length > 0) {
-    processLine(leftover, offset);
-  }
-
-  return { fd: openSync(richPath, "r"), byPageId, count: byPageId.size };
-}
-
-function readIndexedRich(
-  richIndex: { fd: number; byPageId: Map<string, ByteSlice> } | undefined,
-  pageId: string,
-): LegacyRichDoc | undefined {
-  if (!richIndex) return undefined;
-  const slice = richIndex.byPageId.get(pageId);
-  if (!slice) return undefined;
-  const buf = Buffer.alloc(slice.length);
-  const bytesRead = readSync(richIndex.fd, buf, 0, slice.length, slice.offset);
-  if (bytesRead <= 0) return undefined;
-  return JSON.parse(buf.subarray(0, bytesRead).toString("utf8").trim()) as LegacyRichDoc;
 }
 
 interface ByteSlice {
@@ -256,7 +184,6 @@ async function* readLegacyWikiRows(
     filterTenant?: string;
     skipDeleted?: boolean;
     allowEmptyBody?: boolean;
-    richIndex?: { fd: number; byPageId: Map<string, ByteSlice> };
     versionsIndex?: { fd: number; byDocId: Map<string, ByteSlice[]> };
   },
 ): AsyncIterable<ExportRow> {
@@ -353,40 +280,6 @@ async function* readLegacyWikiRows(
       },
     ];
 
-    const rich = readIndexedRich(opts.richIndex, id);
-    if (rich) {
-      const rRev = Math.max(1, Number(rich.revision) || 1);
-      const rCreated = rich.created_at ? parseLegacyIso(rich.created_at, createdAt) : createdAt;
-      const rUpdated = rich.updated_at ? parseLegacyIso(rich.updated_at, updatedAt) : updatedAt;
-      const rCreatedBy = normalizeActor(rich.created_by, createdBy);
-      const rUpdatedBy = normalizeActor(rich.updated_by, updatedBy);
-      files.push({
-        filename: "rich.html",
-        body: rich.body,
-        revision: rRev,
-        lines: lineCount(rich.body),
-        bytes: Buffer.byteLength(rich.body, "utf8"),
-        nextSeq: 1,
-        deletedAt,
-        createdAt: rCreated,
-        updatedAt: rUpdated,
-        createdBy: rCreatedBy,
-        updatedBy: rUpdatedBy,
-        snapshots: [
-          {
-            revision: rRev,
-            body: rich.body,
-            lines: lineCount(rich.body),
-            bytes: Buffer.byteLength(rich.body, "utf8"),
-            createdAt: rCreated,
-            updatedAt: rUpdated,
-            createdBy: rCreatedBy,
-            updatedBy: rUpdatedBy,
-          },
-        ],
-      });
-    }
-
     const normalizedMeta =
       raw.meta && typeof raw.meta === "object" && !Array.isArray(raw.meta)
         ? (normalizeEjson(raw.meta) as Record<string, unknown>)
@@ -462,7 +355,6 @@ async function main() {
     if (cmd === "migrate-legacy") {
       const input = argVal(args, "--input");
       const tenant = argVal(args, "--tenant");
-      const richPath = argVal(args, "--rich");
       const versionsPath = argVal(args, "--versions");
       const filterTenant = argVal(args, "--filter-tenant");
       const dryRun = args.includes("--dry-run");
@@ -470,11 +362,10 @@ async function main() {
       const skipDeleted = args.includes("--skip-deleted");
       const allowEmptyBody = args.includes("--allow-empty-body");
       if (!input || !tenant) throw new Error("--input and --tenant are required");
-      const richIndex = richPath ? await indexRichFile(richPath, filterTenant) : undefined;
       const versionsIndex = versionsPath ? await indexVersionsFile(versionsPath, filterTenant) : undefined;
       try {
         const report = await vellum.importRows(
-          readLegacyWikiRows(input, tenant, { filterTenant, skipDeleted, allowEmptyBody, richIndex, versionsIndex }),
+          readLegacyWikiRows(input, tenant, { filterTenant, skipDeleted, allowEmptyBody, versionsIndex }),
           { dryRun, skipExisting },
         );
         const digests = dryRun ? null : await vellum.computeDigests({ tenant, namespace: WIKI_NAMESPACE });
@@ -482,7 +373,6 @@ async function main() {
           JSON.stringify(
             {
               ...report,
-              rich_matched: richIndex?.count ?? 0,
               versions_indexed: versionsIndex?.count ?? 0,
               verified_entries: digests?.entries ?? 0,
               verified_files: digests?.files ?? 0,
@@ -493,7 +383,6 @@ async function main() {
           ),
         );
       } finally {
-        if (richIndex) closeSync(richIndex.fd);
         if (versionsIndex) closeSync(versionsIndex.fd);
       }
       return;

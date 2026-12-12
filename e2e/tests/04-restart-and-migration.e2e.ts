@@ -9,12 +9,12 @@ const TOK_A_W = process.env["WIKI_TOKEN_A_WRITE"]!;
 
 describe(`04. Real PG16 Restart Durability & Legacy Migration (phase=${PHASE})`, () => {
   if (PHASE === "seed") {
-    it("writes legacy NDJSON fixtures (wiki_pages + wiki_rich) and seeds live pre-restart page", async () => {
+    it("writes legacy NDJSON fixture (wiki_pages) and seeds live pre-restart page", async () => {
       const legacyPages = [
         {
           id: "w-leg001",
           title: "历史迁移架构文档",
-          body: "最新迁移正文：包含历史版本与富页投影。",
+          body: "最新迁移正文：包含历史版本与内联 SVG 图形。",
           revision: 2,
           tags: ["架构", "迁移"],
           status: "active",
@@ -35,19 +35,8 @@ describe(`04. Real PG16 Restart Durability & Legacy Migration (phase=${PHASE})`,
           ],
         },
       ];
-      const legacyRich = [
-        {
-          id: "w-leg001",
-          page_id: "w-leg001",
-          body: "<!doctype html><html><body>Legacy interactive projection</body></html>",
-          revision: 1,
-          created_at: "2026-10-01T12:05:00.000Z",
-          updated_at: "2026-10-01T12:05:00.000Z",
-        },
-      ];
 
       writeFileSync(join(STATE_DIR, "legacy-wiki.ndjson"), `${legacyPages.map((x) => JSON.stringify(x)).join("\n")}\n`);
-      writeFileSync(join(STATE_DIR, "legacy-rich.ndjson"), `${legacyRich.map((x) => JSON.stringify(x)).join("\n")}\n`);
 
       const live = await postOp(TOK_A_W, "wiki.create", {
         id: "w-pre001",
@@ -64,7 +53,7 @@ describe(`04. Real PG16 Restart Durability & Legacy Migration (phase=${PHASE})`,
       const mig = await postOp(TOK_A_W, "wiki.get", { id: "w-leg001" });
       expect(mig.status).toBe(200);
       expect(mig.json.data?.["revision"]).toBe(2);
-      expect(mig.json.data?.["body"]).toBe("最新迁移正文：包含历史版本与富页投影。");
+      expect(mig.json.data?.["body"]).toBe("最新迁移正文：包含历史版本与内联 SVG 图形。");
       expect((mig.json.data?.["meta"] as { collections?: string[] }).collections).toEqual(["default"]);
 
       // Historical v1 snapshot survived migration AND restart!
@@ -73,7 +62,7 @@ describe(`04. Real PG16 Restart Durability & Legacy Migration (phase=${PHASE})`,
       expect(snap1.json.data?.["body"]).toBe("历史第一版原始内容。");
 
       // CJK search finds both migrated page and pre-restart live page
-      const s1 = await postOp(TOK_A_W, "wiki.search", { q: "富页投影" });
+      const s1 = await postOp(TOK_A_W, "wiki.search", { q: "内联 SVG" });
       expect((s1.json.data?.["items"] as Array<{ id: string }>).map((x) => x.id)).toEqual(["w-leg001"]);
 
       const s2 = await postOp(TOK_A_W, "wiki.search", { q: "重启持久化验证词" });
