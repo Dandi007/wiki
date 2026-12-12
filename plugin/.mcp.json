@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "wiki": {
+      "type": "http",
+      "url": "${WIKI_URL:-http://127.0.0.1:8113}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${WIKI_TOKEN}"
+      }
+    }
+  }
+}
