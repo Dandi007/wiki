@@ -22,5 +22,5 @@
 
 # References
 
-- [主流程](../SKILL.md)
+- [主流程](../GUIDE.md)
 - [批次与恢复](batch-resume.md)

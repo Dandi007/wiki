@@ -1,6 +1,6 @@
 {
   "name": "wiki",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "知识检索、快吸、写作、整理、论文阅读、文章分享与想法讨论。",
   "author": {
     "name": "Dandi007",
@@ -24,7 +24,7 @@
       "Skills"
     ],
     "defaultPrompt": [
-      "使用 wiki:query 帮我处理这项任务。"
+      "使用 wiki 帮我处理这项知识库任务。"
     ]
   },
   "mcpServers": "./.mcp.json"

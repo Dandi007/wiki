@@ -1,8 +1,3 @@
----
-name: ingest
-description: 仅在用户明确要求使用 Wiki 查询、入库或修改时调用。接收用户贴入的推文、文章或 URL，先对齐原意、提炼核心 takeaway 并展开深度独立思考，再免二次确认直接按 material-note 入库 Wiki 并返回解读与页面链接。用于快速吸收并入库单篇外部材料；概念写作或定向改页用 author，需出图并公开发布用 share，论文精读用 paper，想法讨论用 idea，纯查询用 query。
----
-
 用户需要明确委托 Wiki 操作；普通记忆检索、保存进展或讨论想法不触发本 skill。已明确授权的 Wiki 工作流可继续执行，不重复索要确认。
 
 
@@ -29,7 +24,7 @@ description: 仅在用户明确要求使用 Wiki 查询、入库或修改时调�
 
 ## 3. 查重、关联与免确认入库
 
-遵循 [author](../author/SKILL.md) 的提交与读回纪律，正文按 [material-note](../author/references/material-note.md) 文体组织（`## 核心takeaway` → `## 思考` → `## 原始内容` → `## 相关内容`，有外部事实依据时在相关内容前附 `## References`）：
+遵循 [author](../author/GUIDE.md) 的提交与读回纪律，正文按 [material-note](../author/references/material-note.md) 文体组织（`## 核心takeaway` → `## 思考` → `## 原始内容` → `## 相关内容`，有外部事实依据时在相关内容前附 `## References`）：
 
 1. **查重与找关联**：调用 `wiki_search` 检查同篇材料是否已入库，并筛选值得关联的已有 Wiki。
 2. **命中同篇的处理**：若发现**同一篇原始材料**已有对应 Wiki，**不要新建副本，也不要静默覆盖**——先在对话中给出你的理解与思考，并列出已有页面 ID 与标题，询问用户是要在原页局部补充思考还是保留现状。
