@@ -26,7 +26,7 @@
 
 # References
 
-- [主流程](../SKILL.md)
+- [主流程](../GUIDE.md)
 - [批次与恢复](batch-resume.md)
 - [可信源提取修复](source-repair.md)
 - [主题研究](page-patterns.md)
