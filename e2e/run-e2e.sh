@@ -46,10 +46,13 @@ export E2E_PG_PASSWORD="${E2E_PG_PASSWORD:-$(node -e 'process.stdout.write(requi
 export E2E_GATE_KEY="${E2E_GATE_KEY:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')}"
 
 BUILD_ARGS=()
-if [[ -n "${NPM_REGISTRY:-}" ]]; then
+if [[ ${E2E_OFFLINE:-} == 1 ]]; then
+  BUILD_ARGS+=(--network=none --pull=false --build-arg OFFLINE=1
+    --build-arg MAIN_BASE=nucci/wiki-main:offline --build-arg TEST_BASE=nucci/wiki-tests:offline)
+elif [[ -n "${NPM_REGISTRY:-}" ]]; then
   BUILD_ARGS+=(--build-arg "NPM_REGISTRY=${NPM_REGISTRY}")
 fi
-if [[ -n "${HTTP_PROXY:-}" || -n "${HTTPS_PROXY:-}" ]]; then
+if [[ ${E2E_OFFLINE:-} != 1 && ( -n "${HTTP_PROXY:-}" || -n "${HTTPS_PROXY:-}" ) ]]; then
   BUILD_ARGS+=(--network=host)
   [[ -n "${HTTP_PROXY:-}" ]] && BUILD_ARGS+=(--build-arg "HTTP_PROXY=${HTTP_PROXY}")
   [[ -n "${HTTPS_PROXY:-}" ]] && BUILD_ARGS+=(--build-arg "HTTPS_PROXY=${HTTPS_PROXY}")
